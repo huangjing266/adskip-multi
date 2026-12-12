@@ -9,12 +9,26 @@ jobs:
       with:
         distribution: temurin
         java-version: '17'
-    - uses: android-actions/setup-android@v3
     - name: Build
       run: |
+        export ANDROID_HOME=/usr/local/lib/android/sdk
         tar xzf project.tar.gz --strip-components=1
-        sdkmanager "platforms;android-34" "build-tools;34.0.0"
-        bash build.sh
+        AJ=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -1)
+        BT=$(ls -d "$ANDROID_HOME/build-tools"/* | sort -V | tail -1)
+        echo "android.jar=$AJ"; echo "build-tools=$BT"
+        mkdir -p out/stubs out/classes out/dex
+        find stubs -name '*.java' > out/stubs.txt
+        javac -source 8 -target 8 -nowarn -bootclasspath "$AJ" -d out/stubs @out/stubs.txt
+        find src -name '*.java' > out/src.txt
+        javac -source 8 -target 8 -nowarn -bootclasspath "$AJ" -classpath out/stubs -d out/classes @out/src.txt
+        (cd out/classes && jar cf ../own.jar com)
+        "$BT/d8" --release --min-api 26 --lib "$AJ" --output out/dex out/own.jar
+        "$BT/aapt2" link -o out/base.apk -I "$AJ" --manifest AndroidManifest.xml -A assets --min-sdk-version 26 --target-sdk-version 34
+        python3 inject.py
+        "$BT/zipalign" -f -p 4 out/base.apk out/aligned.apk
+        keytool -genkeypair -keystore out/release.jks -storepass android -keypass android -alias biliunlock -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MultiAdSkip, OU=Dev, O=Dev, L=NA, ST=NA, C=CN" >/dev/null 2>&1
+        "$BT/apksigner" sign --ks out/release.jks --ks-pass pass:android --key-pass pass:android --ks-key-alias biliunlock --out out/BiliAdSkip-Multi-v3.0.apk out/aligned.apk
+        "$BT/apksigner" verify out/BiliAdSkip-Multi-v3.0.apk
     - uses: actions/upload-artifact@v4
       with:
         name: BiliAdSkip-Multi-v3.0
